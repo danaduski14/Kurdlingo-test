@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="ku" dir="rtl">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Kurdlingo | فەرهەنگا بادینی</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@100;400;700;900&display=swap');
+        body { font-family: 'Noto Sans Arabic', sans-serif; background-color: #030303; color: #e2e8f0; margin: 0; }
+        .glass { background: rgba(255, 255, 255, 0.02); backdrop-filter: blur(15px); border: 1px solid rgba(255, 255, 255, 0.05); }
+        .kurd-input { background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.1); transition: 0.3s; }
+        .kurd-input:focus { border-color: #feb201; outline: none; box-shadow: 0 0 15px rgba(254, 178, 1, 0.1); }
+        .glow-bg { position: fixed; filter: blur(100px); z-index: -1; opacity: 0.1; pointer-events: none; }
+    </style>
+</head>
+<body class="min-h-screen p-4 md:p-10">
+
+    <div class="glow-bg bg-red-600 w-80 h-80 top-0 right-0"></div>
+    <div class="glow-bg bg-green-600 w-80 h-80 bottom-0 left-0"></div>
+
+    <div class="max-w-xl mx-auto">
+        <header class="text-center mb-10" dir="ltr">
+            <h1 class="text-5xl font-black italic tracking-tighter mb-2">
+                <span style="color: #ed2024">Kur</span><span class="text-white">d</span><span style="color: #feb201">l</span><span class="text-white">i</span><span style="color: #278e43">ngo</span>
+            </h1>
+            <p class="text-[9px] font-bold tracking-[0.5em] text-yellow-500/50 uppercase" dir="rtl">فەرهەنگا سەربەخۆیا بادینی</p>
+        </header>
+
+        <div class="relative mb-8">
+            <input type="text" id="searchInput" placeholder="ل پەیڤەکێ بگەڕە..." 
+                class="kurd-input w-full p-5 pr-6 pl-14 rounded-2xl text-xl text-white shadow-2xl" />
+            <button onclick="handleSearch()" id="searchBtn" class="absolute left-2 top-2 bottom-2 px-6 bg-[#feb201] text-black font-black rounded-xl active:scale-95 transition-all">
+                <i class="fas fa-search" id="searchIcon"></i>
+            </button>
+        </div>
+
+        <div id="resultBox" class="hidden glass p-8 rounded-[2.5rem] shadow-2xl animate-in fade-in slide-in-from-bottom-4 duration-500 relative">
+            <div class="flex justify-between items-start mb-6 border-b border-white/5 pb-6">
+                <div class="flex-1" id="displayMode">
+                    <div class="flex items-center gap-3 mb-2">
+                        <h2 id="resWord" class="text-3xl font-black text-white"></h2>
+                        <button onclick="toggleEdit(true)" class="p-2 text-white/20 hover:text-yellow-500 transition-colors" title="Edit">
+                            <i class="fas fa-pen text-xs"></i>
+                        </button>
+                    </div>
+                    <div id="resMeanings" class="flex flex-wrap gap-2"></div>
+                </div>
+                
+                <div id="editControls" class="hidden flex flex-col gap-2">
+                    <button onclick="saveToCloud()" class="w-12 h-12 bg-green-500/20 text-green-400 rounded-full hover:bg-green-500 hover:text-white transition-all" title="Save"><i class="fas fa-save"></i></button>
+                    <button onclick="toggleEdit(false)" class="w-12 h-12 bg-red-500/20 text-red-400 rounded-full hover:bg-red-500 hover:text-white transition-all" title="Cancel"><i class="fas fa-times"></i></button>
+                </div>
+            </div>
+
+            <div id="contentArea" class="space-y-8"></div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, getDoc, setDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // NOTE: __firebase_config must be injected at runtime (e.g. replaced by your bundler or template)
+        // Example: <script>window.__firebase_config = {...};</script>
+        if (typeof __firebase_config === 'undefined') {
+            console.error('Missing __firebase_config. Inject your Firebase config before this script.');
+        }
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'kurdlingo-pro';
+
+        let currentResult = null;
+        let userId = null;
+
+        // Ensure we have an anonymous user id as soon as possible
+        async function ensureAnonymousSignIn() {
+            if (userId) return userId;
+            try {
+                const cred = await signInAnonymously(auth);
+                userId = cred.user.uid;
+                return userId;
+            } catch (err) {
+                console.error('Anonymous sign-in failed:', err);
+                return null;
+            }
+        }
+
+        // Helper: safe text node creator for content to avoid XSS
+        function createSpan(text, classes = '') {
+            const s = document.createElement('span');
+            if (classes) s.className = classes;
+            s.textContent = text;
+            return s;
+        }
+
+        function setLoading(s) {
+            const icon = document.getElementById('searchIcon');
+            if (!icon) return;
+            icon.className = s ? "fas fa-circle-notch animate-spin" : "fas fa-search";
+        }
+
+        window.handleSearch = async () => {
+            const valRaw = document.getElementById('searchInput').value || '';
+            const val = valRaw.trim().toLowerCase();
+            if (!val) return;
+
+            // Ensure signed-in
+            setLoading(true);
+            await ensureAnonymousSignIn();
+            if (!userId) {
+                alert('Could not sign in anonymously. Try again later.');
+                setLoading(false);
+                return;
+            }
+
+            try {
+                const docRef = doc(db, 'artifacts', appId, 'users', userId, 'dictionary', val);
+                const docSnap = await getDoc(docRef);
+                if (docSnap.exists()) {
+                    currentResult = docSnap.data();
+                    renderResult(currentResult);
+                    setLoading(false);
+                    return;
+                }
+
+                // NOTE: Do NOT place your model API key in client-side code.
+                // Create a server endpoint /cloud/generate (Cloud Function / server) that calls the model
+                // and returns the parsed JSON. Here we call that endpoint as an example.
+                const prompt = `Translate "${val}" to PURE Badini Kurdish (Duhok/Zakho). Return strictly JSON object with keys: w, meanings (array), def_en, def_ku, ex_en, ex_ku.`;
+                
+                // This is an example server endpoint you must implement (server holds the secret key)
+                const serverEndpoint = '/api/generate-kurdish'; // <- implement server-side
+                const res = await fetch(serverEndpoint, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ prompt, word: val })
+                });
+
+                if (!res.ok) throw new Error(`Model server returned ${res.status}`);
+
+                const json = await res.json();
+                // Expect server to return a JSON object already parsed. Validate:
+                if (!json || !json.w) throw new Error('Invalid response from generation service');
+
+                currentResult = {
+                    w: json.w,
+                    meanings: Array.isArray(json.meanings) ? json.meanings : (json.meanings ? [json.meanings] : []),
+                    def_en: json.def_en || '',
+                    def_ku: json.def_ku || '',
+                    ex_en: json.ex_en || '',
+                    ex_ku: json.ex_ku || ''
+                };
+
+                renderResult(currentResult);
+            } catch (e) {
+                console.error(e);
+                alert('خطا: کارەکێ هاتە قەدەغە — تکایە د��وبارە هەوڵ بدە.'); // Kurdish error msg
+            } finally {
+                setLoading(false);
+            }
+        };
+
+        window.renderResult = (data) => {
+            document.getElementById('resultBox').classList.remove('hidden');
+
+            // word
+            const resWord = document.getElementById('resWord');
+            resWord.textContent = data.w || '';
+
+            // meanings — create safe spans
+            const rm = document.getElementById('resMeanings');
+            rm.innerHTML = '';
+            const meaningClass = "bg-white/5 border border-white/10 text-yellow-500/60 px-4 py-1 rounded-xl text-xs font-bold";
+            (data.meanings || []).forEach(m => {
+                rm.appendChild(createSpan(m, meaningClass));
+            });
+
+            // content area — build DOM safely
+            const content = document.getElementById('contentArea');
+            content.innerHTML = '';
+
+            const defBlock = document.createElement('div');
+            const defLabel = document.createElement('p');
+            defLabel.className = "text-[8px] font-black text-white/10 uppercase tracking-[0.3em] mb-2";
+            defLabel.textContent = "شروڤەکرن";
+            const defText = document.createElement('p');
+            defText.className = "text-blue-400 font-bold text-xl leading-relaxed";
+            defText.textContent = data.def_ku || '';
+            defBlock.appendChild(defLabel);
+            defBlock.appendChild(defText);
+
+            const exBlock = document.createElement('div');
+            exBlock.className = "bg-white/[0.02] p-6 rounded-3xl border border-white/5 shadow-inner";
+            const exLabel = document.createElement('p');
+            exLabel.className = "text-[8px] font-black text-yellow-500/20 uppercase tracking-[0.3em] mb-3";
+            exLabel.textContent = "نموونەیا ڕێزمانی";
+            const exText = document.createElement('p');
+            exText.className = "text-white text-2xl font-black leading-relaxed";
+            exText.textContent = data.ex_ku || '';
+            exBlock.appendChild(exLabel);
+            exBlock.appendChild(exText);
+
+            content.appendChild(defBlock);
+            content.appendChild(exBlock);
+        };
+
+        window.toggleEdit = (edit) => {
+            const content = document.getElementById('contentArea');
+            const controls = document.getElementById('editControls');
+            if (edit) {
+                controls.classList.remove('hidden');
+
+                // build edit form safely
+                content.innerHTML = '';
+                const wrapper = document.createElement('div');
+                wrapper.className = "space-y-4";
+
+                const editWord = document.createElement('input');
+                editWord.id = "editWord";
+                editWord.value = currentResult.w || '';
+                editWord.className = "w-full bg-white/5 p-4 rounded-xl border border-yellow-500/20 text-white font-bold";
+
+                const editMeanings = document.createElement('input');
+                editMeanings.id = "editMeanings";
+                editMeanings.value = (currentResult.meanings || []).join(', ');
+                editMeanings.placeholder = "ڕامان ب فێرکردن، جیا بکە بە کاما";
+                editMeanings.className = "w-full bg-white/5 p-4 rounded-xl border border-yellow-500/20 text-sm";
+
+                const editDefKu = document.createElement('textarea');
+                editDefKu.id = "editDefKu";
+                editDefKu.className = "w-full bg-white/5 p-4 rounded-xl border border-yellow-500/20 text-blue-300";
+                editDefKu.rows = 3;
+                editDefKu.value = currentResult.def_ku || '';
+
+                const editExKu = document.createElement('textarea');
+                editExKu.id = "editExKu";
+                editExKu.className = "w-full bg-white/5 p-4 rounded-xl border border-yellow-500/20 text-white font-bold";
+                editExKu.rows = 3;
+                editExKu.value = currentResult.ex_ku || '';
+
+                wrapper.appendChild(editWord);
+                wrapper.appendChild(editMeanings);
+                wrapper.appendChild(editDefKu);
+                wrapper.appendChild(editExKu);
+
+                content.appendChild(wrapper);
+            } else {
+                controls.classList.add('hidden');
+                renderResult(currentResult);
+            }
+        };
+
+        window.saveToCloud = async () => {
+            const editWord = document.getElementById('editWord');
+            if (!editWord) return;
+            const updated = {
+                w: editWord.value.trim(),
+                meanings: (document.getElementById('editMeanings').value || '').split(',').map(s => s.trim()).filter(Boolean),
+                def_ku: document.getElementById('editDefKu').value,
+                ex_ku: document.getElementById('editExKu').value,
+                def_en: currentResult.def_en || "",
+                ex_en: currentResult.ex_en || ""
+            };
+
+            if (!updated.w) {
+                alert('کەتێبێ ناڤی پێویستە.');
+                return;
+            }
+
+            try {
+                // Ensure user signed in
+                await ensureAnonymousSignIn();
+                if (!userId) throw new Error('No user');
+
+                const docRef = doc(db, 'artifacts', appId, 'users', userId, 'dictionary', updated.w.toLowerCase());
+                await setDoc(docRef, updated);
+                currentResult = updated;
+                document.getElementById('editControls').classList.add('hidden');
+                renderResult(currentResult);
+            } catch (e) {
+                console.error('Save failed', e);
+                alert('Save failed — try again');
+            }
+        };
+
+        document.getElementById('searchInput').addEventListener('keypress', (e) => { if (e.key === 'Enter') handleSearch(); });
+    </script>
+</body>
+</html>
